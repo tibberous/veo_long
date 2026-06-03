@@ -1,0 +1,434 @@
+<style>
+  .tt-article{max-width:820px;margin:0 auto;padding:24px 18px 64px;color:#26201a;line-height:1.7;font-size:1.05rem}
+  .tt-article h1{font-size:2.1rem;line-height:1.2;margin:.2em 0 .1em}
+  .tt-article h2{font-size:1.45rem;margin:1.8em 0 .4em;border-bottom:1px solid #e7ddd967;padding-bottom:.2em}
+  .tt-article p,.tt-article li{font-size:1.05rem}
+  .tt-article code:not([class]){background:#f3efec;padding:.1em .4em;border-radius:4px;font-size:.92em}
+  .tt-byline{display:flex;align-items:center;gap:12px;margin:14px 0 28px}
+  .tt-byline img{width:54px;height:54px;border-radius:50%;object-fit:cover;border:2px solid #cdbfa3;box-shadow:0 2px 6px #0002}
+  .tt-byline .tt-byline-name{font-weight:700;line-height:1.2}
+  .tt-byline time{display:block;color:#8a7d6c;font-size:.9rem}
+  .tt-article pre[class*="language-"]{border-radius:10px;font-size:.82rem;box-shadow:0 2px 10px #0001;border:1px solid #e7ddd9}
+  .tt-callout{background:#faf6f1;border:1px solid #e7ddd9;border-left:4px solid #c89b3c;border-radius:8px;padding:14px 18px;margin:18px 0}
+  .tt-download{display:inline-block;background:#2a2118;color:#f4ead2;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:10px;margin:10px 0;box-shadow:0 2px 8px #0003}
+  .tt-download:hover{background:#3a2e20}
+  .tt-article video{width:100%;border-radius:12px;box-shadow:0 4px 18px #0003;margin:8px 0}
+</style>
+
+<article class="tt-article">
+
+  <h1>Breaking Veo's 8-Second Wall: a tiny tool for long AI videos</h1>
+
+  <div class="tt-byline">
+    <img src="/trent.png" alt="Trent Tompkins">
+    <div>
+      <span class="tt-byline-name">Trent Tompkins</span>
+      <time datetime="2026-06-03">June 3, 2026</time>
+    </div>
+  </div>
+
+  <p>Google's <strong>Veo</strong> makes genuinely beautiful video from a still image and a
+  sentence of direction. There's just one catch that trips everyone up: a single Veo clip is
+  capped at <strong>8 seconds</strong>. Ask for a 30-second hero shot and the API politely says no.</p>
+
+  <p>So I wrote a small tool, <code>veo_long</code>, that gets around the limit with an old
+  film-editing trick rather than waiting for a bigger model. The idea is dead simple, and once you
+  see it you'll wonder why it isn't built in.</p>
+
+  <h2>The trick: hand each clip off to the next</h2>
+
+  <p>Video is just a sequence of still frames. The <em>last</em> frame of one clip and the
+  <em>first</em> frame of the next are both just images. So:</p>
+
+  <ol>
+    <li>Generate clip&nbsp;1 (8 seconds) from your starting image.</li>
+    <li>Pull clip&nbsp;1's <strong>final frame</strong> out as a PNG.</li>
+    <li>Feed that PNG to Veo as the <strong>first frame</strong> of clip&nbsp;2, with a new prompt.</li>
+    <li>Repeat as many times as you want.</li>
+    <li>Glue all the clips together into one file.</li>
+  </ol>
+
+  <p>Because clip&nbsp;2 literally <em>starts on the exact frame clip&nbsp;1 ended on</em>, there's
+  no jump cut — the motion just keeps going. Four 8-second clips become one smooth
+  <strong>32-second</strong> video. Want a minute? Use eight clips.</p>
+
+  <p>Here's a 32-second example the tool stitched together for me in a single command — it opens by
+  morphing one image into another, then three more clips each pick up where the last left off:</p>
+
+  <video controls playsinline preload="metadata" poster="/static/img/veo_long_demo_poster.jpg">
+    <source src="/static/img/veo_long_demo.mp4" type="video/mp4">
+  </video>
+
+  <h2>Wait — what's "ffmpeg," and do I need it?</h2>
+
+  <p>Yes, and don't be scared of it. <strong>ffmpeg</strong> is a free, open-source command-line
+  tool that can do basically anything to audio and video — convert it, trim it, pull out a single
+  frame, join files end to end. It's the invisible engine behind a huge slice of the internet's
+  video. You won't have to <em>learn</em> it; <code>veo_long</code> just calls it for you to grab
+  the last frame of each clip and to concatenate the pieces at the end.</p>
+
+  <p>You only need to <strong>install</strong> it once. Open a terminal and copy-paste whichever
+  line matches your computer:</p>
+
+  <pre class="language-bash"><code class="language-bash"># Windows (pick any one)
+winget install Gyan.FFmpeg
+choco install ffmpeg
+scoop install ffmpeg
+
+# macOS
+brew install ffmpeg
+
+# Linux (Debian / Ubuntu)
+sudo apt update &amp;&amp; sudo apt install -y ffmpeg</code></pre>
+
+  <p>Then open a fresh terminal and type <code>ffmpeg -version</code>. If you see a wall of version
+  text instead of "command not found," you're done.</p>
+
+  <h2>The other ingredients</h2>
+
+  <p>Besides ffmpeg you need Python and two libraries:</p>
+
+  <pre class="language-bash"><code class="language-bash">pip install google-genai pillow</code></pre>
+
+  <p>And access to Veo through Google Cloud. The nice part: there's <strong>no API key to paste</strong>.
+  You install Google's <code>gcloud</code> tool, run <code>gcloud auth login</code> once, and the
+  script mints a short-lived token from that login each time it runs. Nothing secret ever lives in
+  the file. You only set your project id at the top of the script:</p>
+
+  <pre class="language-python"><code class="language-python">PROJECT  = "your-gcp-project-id"   # set this to your Google Cloud project
+LOCATION = "us-central1"           # the region where Veo lives</code></pre>
+
+  <h2>Using it</h2>
+
+  <p>Each clip is a little block — <code>{seconds=8 frame1=... frame2=... prompt=...}</code>. You can
+  wrap blocks in <code>{ }</code>, <code>[ ]</code>, or <code>( )</code>, whatever reads nicest to you.</p>
+
+  <ul>
+    <li><strong>seconds</strong> — 4, 6, or 8 (Veo's per-clip limit)</li>
+    <li><strong>frame1</strong> — your start image, or the word <code>last</code> to continue from
+      the previous clip's final frame, or leave it out for a pure text-to-video opener</li>
+    <li><strong>frame2</strong> — <em>optional</em> end image; if you give it, Veo smoothly
+      interpolates frame1&nbsp;→&nbsp;frame2 for that clip</li>
+    <li><strong>prompt</strong> — describe the motion (no quotes needed inside the block)</li>
+  </ul>
+
+  <p>A full 32-second video in one command:</p>
+
+  <pre class="language-bash"><code class="language-bash">python veo_long.py out.mp4 \
+  "{seconds=8 frame1=start.png frame2=end.png prompt=the title card dissolves into the live scene}" \
+  "{seconds=8 frame1=last prompt=camera glides slowly across the room}" \
+  "{seconds=8 frame1=last prompt=a figure walks into frame and turns to face us}" \
+  "{seconds=8 frame1=last prompt=pull back for a wide hero shot, triumphant}"</code></pre>
+
+  <div class="tt-callout">
+    <strong>It's resumable.</strong> If clip 3 of 8 fails (a hiccup, a timeout), just run the exact
+    same command again — the clips that already finished are reused and it picks up where it stopped.
+    No re-generating, no wasted credits.
+  </div>
+
+  <h2>The whole thing</h2>
+
+  <p>That's it — one self-contained Python file. Here's the complete source, MIT-licensed, yours to
+  use and butcher:</p>
+
+  <p><a class="tt-download" href="/downloads/veo_long.zip">&#x2B07; Download veo_long.zip</a>
+  &nbsp;<span class="muted">(the script + README + license)</span></p>
+
+  <pre class="line-numbers"><code class="language-python">#!/usr/bin/env python3
+"""veo_long.py — chain/interpolate Veo clips into one long, continuous video.
+
+Veo caps a single clip at 8s. To go longer you stitch: generate clip 1, take its
+LAST frame, feed it as clip 2's FIRST frame, repeat, then ffmpeg-concat. Each
+hand-off is seamless because clip N+1 literally starts on clip N's final frame.
+
+Each clip takes up to FOUR named params, written as a brace block:
+
+    {seconds=8 frame1=psp.png frame2=psp_last.png prompt=the letter dissolves into the game}
+
+  seconds : 4, 6, or 8   (Veo per-clip limit)
+  frame1  : start frame — a PNG/JPG path, or 'last' to chain from the PREVIOUS
+            clip's final frame, or omit for pure text-to-video (clip 1 only)
+  frame2  : OPTIONAL end frame (a path). If given, Veo INTERPOLATES frame1-&gt;frame2
+            for this clip (uses veo-2.0, which supports last_frame). If omitted,
+            it's a normal first-frame image-to-video on veo-3.0 (full quality).
+  prompt  : the motion prompt (everything after 'prompt=' to the end of the block;
+            no quotes needed inside the braces)
+
+EXAMPLE (32s = 4x8s):
+
+    python tools/veo_long.py out.mp4 \
+      "{seconds=8 frame1=psp.png frame2=psp_last.png prompt=acceptance letter dissolves into the live game}" \
+      "{seconds=8 frame1=last prompt=camera glides across the glowing spellbook}" \
+      "{seconds=8 frame1=last prompt=a ghost drifts up from the Graves card}" \
+      "{seconds=8 frame1=last prompt=pull back to reveal the full game, triumphant}"
+
+You can also put the blocks in a file: --specfile clips.txt (one {block} per line).
+
+Flags: --aspect 16:9|9:16 (default 16:9), --audio (default OFF for clean joins),
+--keep (keep the per-clip work dir). Auth: gcloud USER token (Veo 403s the
+service account). Resumable: existing part_NN.mp4 are reused. Requires ffmpeg.
+"""
+from __future__ import annotations
+import os, sys, re, time, subprocess, shutil
+os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
+from pathlib import Path
+from PIL import Image
+from google.oauth2.credentials import Credentials
+from google import genai
+from google.genai import types
+from google.genai import errors as genai_errors
+try: sys.stdout.reconfigure(encoding="utf-8")
+except Exception: pass
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  CONFIGURE ME  ──  set these two before first run
+# ─────────────────────────────────────────────────────────────────────────────
+#  1. Make a Google Cloud project with the Vertex AI API enabled + billing on.
+#  2. Install the gcloud CLI, then run ONCE:  gcloud auth login
+#     (This tool mints a short-lived token from that login at runtime — there is
+#      NO API key to paste and nothing secret stored in this file.)
+#  3. Put your project id below. The region "us-central1" is where Veo lives.
+PROJECT  = "your-gcp-project-id"   # &lt;── CHANGE THIS to your GCP project id
+LOCATION = "us-central1"           #     Veo region (leave as-is unless you know otherwise)
+# ─────────────────────────────────────────────────────────────────────────────
+
+MODEL_V3, MODEL_V2 = "veo-3.0-generate-001", "veo-2.0-generate-001"
+CHAIN = {"last", "-", "^", "prev"}
+INITIAL_WAIT, RAMP, MAX_WAIT = 90, 30, 300
+
+AUTHOR = "Opus (Anthropic Claude), for Trent Tompkins"
+LICENSE = """\
+MIT License — Copyright (c) 2026 Trent Tompkins
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
+
+
+def print_help() -&gt; None:
+    print(__doc__)
+    print("Clip blocks may be wrapped in { }, [ ], or ( ).\n")
+    print(f"Author: {AUTHOR}\n")
+    print(LICENSE)
+
+
+def _ffmpeg() -&gt; str:
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        sys.exit("[veo_long] ERROR: ffmpeg not on PATH.")
+    return exe
+
+
+def _token() -&gt; str:
+    return subprocess.run("gcloud auth print-access-token", shell=True,
+                          capture_output=True, text=True, timeout=60).stdout.strip()
+
+
+def _client():
+    return genai.Client(vertexai=True, project=PROJECT, location=LOCATION,
+                        credentials=Credentials(token=_token()))
+
+
+def parse_block(block: str) -&gt; dict:
+    """Parse '{seconds=8 frame1=x frame2=y prompt=...}' -&gt; dict. prompt= grabs the
+    rest of the block so it can contain spaces and '=' freely."""
+    s = block.strip()
+    if s and s[0] in "{[(": s = s[1:]
+    if s and s[-1] in "}])": s = s[:-1]
+    s = s.strip()
+    d = {}
+    m = re.search(r"\bprompt\s*=", s)
+    head = s
+    if m:
+        d["prompt"] = s[m.end():].strip().strip('"').strip("'")
+        head = s[:m.start()]
+    for kv in head.split():
+        if "=" in kv:
+            k, v = kv.split("=", 1)
+            d[k.strip().lower()] = v.strip().strip('"').strip("'")
+    secs = d.get("seconds", "8")
+    if secs not in ("4", "6", "8"):
+        sys.exit(f"[veo_long] ERROR: seconds must be 4/6/8 in: {block}")
+    d["seconds"] = int(secs)
+    if not d.get("prompt"):
+        sys.exit(f"[veo_long] ERROR: missing prompt in: {block}")
+    return d
+
+
+def extract_blocks(tokens: list[str]) -&gt; list[str]:
+    """Find {…} blocks whether each is one quoted arg or split across argv."""
+    joined = " ".join(tokens)
+    blocks = re.findall(r"[\{\[\(][^{}\[\]()]*[\}\]\)]", joined)
+    if not blocks:
+        sys.exit("[veo_long] ERROR: no clip blocks found (wrap each clip in { }, [ ], or ( )).")
+    return blocks
+
+
+def _resize_to(src: Path, like: Path, out: Path) -&gt; Path:
+    w, h = Image.open(like).size
+    Image.open(src).convert("RGB").resize((w, h), Image.LANCZOS).save(out)
+    return out
+
+
+def generate(client, clip, first_png, second_png, out_mp4, aspect, audio):
+    if out_mp4.exists():
+        print(f"[clip] SKIP exists {out_mp4.name} ({out_mp4.stat().st_size//1024}KB)", flush=True)
+        return True
+    secs = clip["seconds"]
+    img = types.Image.from_file(location=str(first_png)) if first_png else None
+    interp = second_png is not None
+    model = MODEL_V2 if interp else MODEL_V3
+    kw = dict(aspect_ratio=aspect, number_of_videos=1, duration_seconds=secs)
+    if not interp:
+        kw["resolution"] = "1080p"; kw["generate_audio"] = audio
+    if interp:
+        kw["last_frame"] = types.Image.from_file(location=str(second_png))
+    wait, attempt, op = INITIAL_WAIT, 0, None
+    while True:
+        attempt += 1
+        kind = "interp frame1-&gt;frame2" if interp else ("frame1" if img else "text-only")
+        print(f"[{time.strftime('%H:%M:%S')}] [clip] {out_mp4.name} submit #{attempt} "
+              f"({secs}s, {model.split('-generate')[0]}, {kind})", flush=True)
+        try:
+            op = client.models.generate_videos(model=model, prompt=clip["prompt"], image=img,
+                                               config=types.GenerateVideosConfig(**kw)); break
+        except genai_errors.ClientError as e:
+            if "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e):
+                print(f"  429 — sleep {wait}s", flush=True); time.sleep(wait); wait = min(wait+RAMP, MAX_WAIT); continue
+            print(f"  ClientError: {str(e)[:280]}", flush=True); return False
+        except Exception as e:
+            print(f"  {e.__class__.__name__}: {str(e)[:280]}", flush=True); return False
+    t0 = time.time()
+    while not op.done:
+        time.sleep(10); op = client.operations.get(op); print(f"  polling {int(time.time()-t0)}s", flush=True)
+    if getattr(op, "error", None):
+        print(f"  op error: {op.error}", flush=True); return False
+    resp = getattr(op, "response", None)
+    vids = getattr(resp, "generated_videos", None) if resp else None
+    if not vids:
+        print(f"  NO VIDEO (rai={getattr(resp,'rai_media_filtered_reasons',None)})", flush=True); return False
+    v = vids[0]
+    if getattr(v.video, "video_bytes", None):
+        out_mp4.write_bytes(v.video.video_bytes)
+    else:
+        client.files.download(file=v.video); v.video.save(str(out_mp4))
+    print(f"[clip] SAVED {out_mp4.name} ({out_mp4.stat().st_size//1024}KB, {int(time.time()-t0)}s)", flush=True)
+    return True
+
+
+def extract_last_frame(ff, mp4, png):
+    subprocess.run([ff, "-y", "-sseof", "-0.05", "-i", str(mp4), "-frames:v", "1",
+                    "-q:v", "1", str(png)], capture_output=True)
+    if not png.exists():
+        subprocess.run([ff, "-y", "-i", str(mp4), "-vf", "reverse", "-frames:v", "1",
+                        str(png)], capture_output=True)
+    return png.exists()
+
+
+def concat(ff, parts, out):
+    lst = out.parent / "_concat_list.txt"
+    lst.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts), encoding="utf-8")
+    r = subprocess.run([ff, "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
+                        "-c", "copy", str(out)], capture_output=True, text=True)
+    if r.returncode != 0 or not out.exists():
+        print("[concat] -c copy failed, re-encoding…", flush=True)
+        subprocess.run([ff, "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "24", str(out)],
+                       capture_output=True)
+    lst.unlink(missing_ok=True)
+    return out.exists()
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv or argv[0] in ("-h", "--help", "help", "man", "/?"):
+        print_help(); return
+    aspect, audio, keep, specfile = "16:9", False, False, None
+    pos = []
+    i = 0
+    while i &lt; len(argv):
+        a = argv[i]
+        if a == "--aspect": aspect = argv[i+1]; i += 2; continue
+        if a == "--audio": audio = True; i += 1; continue
+        if a == "--keep": keep = True; i += 1; continue
+        if a == "--specfile": specfile = argv[i+1]; i += 2; continue
+        pos.append(a); i += 1
+    if not pos:
+        sys.exit(__doc__)
+    out = Path(pos[0]).resolve()
+    if specfile:
+        blocks = extract_blocks(Path(specfile).read_text(encoding="utf-8").splitlines())
+    else:
+        blocks = extract_blocks(pos[1:])
+    clips = [parse_block(b) for b in blocks]
+    ff = _ffmpeg()
+    work = out.parent / (out.stem + "_parts")
+    work.mkdir(parents=True, exist_ok=True)
+    print(f"[veo_long] {len(clips)} clips -&gt; {out} (aspect={aspect}, audio={audio})", flush=True)
+
+    client = None
+    parts, prev_last = [], None
+    for n, clip in enumerate(clips):
+        f1 = clip.get("frame1", "")
+        if f1 in CHAIN:
+            first = prev_last
+            if first is None: sys.exit(f"[veo_long] ERROR: clip {n} frame1=last but no previous frame")
+        elif f1 in ("", "none", "text", "_"):
+            first = None
+        else:
+            first = Path(f1).resolve()
+            if not first.exists(): sys.exit(f"[veo_long] ERROR: clip {n} frame1 not found: {first}")
+        second = None
+        f2 = clip.get("frame2", "")
+        if f2 and f2 not in ("none", "_"):
+            second = Path(f2).resolve()
+            if not second.exists(): sys.exit(f"[veo_long] ERROR: clip {n} frame2 not found: {second}")
+            if first is not None:  # match end-frame dims to start-frame for clean interpolation
+                second = _resize_to(second, first, work / f"f2_{n:02d}.png")
+        part = work / f"part_{n:02d}.mp4"
+        if not part.exists():
+            if client is None: client = _client()
+            if not generate(client, clip, first, second, part, aspect, audio):
+                sys.exit(f"[veo_long] clip {n} failed — fix + re-run (done parts resume)")
+        parts.append(part)
+        prev_last = work / f"last_{n:02d}.png"
+        if not extract_last_frame(ff, part, prev_last):
+            print(f"[veo_long] WARN: couldn't extract last frame of {part.name}", flush=True); prev_last = None
+
+    print(f"[veo_long] concatenating {len(parts)} parts…", flush=True)
+    if not concat(ff, parts, out):
+        sys.exit("[veo_long] ERROR: concat failed")
+    total = sum(c["seconds"] for c in clips)
+    print(f"[veo_long] DONE -&gt; {out} ({out.stat().st_size//1024}KB, ~{total}s)", flush=True)
+    if not keep:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
+</code></pre>
+
+  <h2>Why this matters</h2>
+
+  <p>The lesson isn't really about Veo. It's that a hard limit in a tool is often just an invitation
+  to wrap it. Eight seconds was a wall; a dozen lines of glue turned it into a building block. Most
+  of the "AI can't do X" complaints I hear are one small script away from "actually, it can."</p>
+
+  <p class="muted" style="margin-top:2.4em;color:#8a7d6c;font-size:.92rem">
+    <code>veo_long</code> is released under the MIT License &mdash; Copyright &copy; 2026 Trent Tompkins.
+  </p>
+
+</article>
